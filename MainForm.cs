@@ -24,6 +24,7 @@ namespace MuPuTTY
         private ToolStrip _toolStrip;
         private Panel _contentPanel;
         private ContextMenuStrip _windowMenu;
+        private ContextMenuStrip _sessionMenu;
 
         // All open sessions
         private readonly List<SessionTab> _tabs = new List<SessionTab>();
@@ -91,16 +92,21 @@ namespace MuPuTTY
             };
             var btnRefresh = new ToolStripButton("Refresh Sessions") { DisplayStyle = ToolStripItemDisplayStyle.Text };
             var btnCloseCurrent = new ToolStripButton("Close Current") { DisplayStyle = ToolStripItemDisplayStyle.Text };
+            var btnFileBrowser = new ToolStripButton("Open File Browser") { DisplayStyle = ToolStripItemDisplayStyle.Text };
             btnRefresh.Click += (s, e) => LoadSessionList();
             btnCloseCurrent.Click += (s, e) => CloseCurrentTab();
+            btnFileBrowser.Click += OnOpenFileBrowser;
             var btnLocate = new ToolStripButton("Set PuTTY Path...") { DisplayStyle = ToolStripItemDisplayStyle.Text };
             btnLocate.Click += OnLocatePuTTY;
             btnRefresh.Font = new Font("Segoe UI Semibold", 9f);
             btnCloseCurrent.Font = new Font("Segoe UI Semibold", 9f);
+            btnFileBrowser.Font = new Font("Segoe UI Semibold", 9f);
             btnLocate.Font = new Font("Segoe UI Semibold", 9f);
             _toolStrip.Items.Add(btnRefresh);
             _toolStrip.Items.Add(new ToolStripSeparator());
             _toolStrip.Items.Add(btnCloseCurrent);
+            _toolStrip.Items.Add(new ToolStripSeparator());
+            _toolStrip.Items.Add(btnFileBrowser);
             _toolStrip.Items.Add(new ToolStripSeparator());
             _toolStrip.Items.Add(btnLocate);
             Controls.Add(_toolStrip);
@@ -109,6 +115,9 @@ namespace MuPuTTY
             _windowMenu.Items.Add("Close", null, OnCloseWindowMenuClick);
             _windowMenu.Items.Add("Close Others", null, OnCloseOtherWindowsMenuClick);
             _windowMenu.Items.Add("Close All", null, OnCloseAllWindowsMenuClick);
+
+            _sessionMenu = new ContextMenuStrip();
+            _sessionMenu.Items.Add("Open File Browser", null, OnOpenFileBrowser);
 
             // --- SplitContainer ---
             _splitContainer = new SplitContainer
@@ -164,6 +173,7 @@ namespace MuPuTTY
                 HideSelection = false
             };
             _sessionTree.NodeMouseDoubleClick += OnSessionDoubleClick;
+            _sessionTree.NodeMouseClick += OnSessionTreeMouseClick;
             sessionPanel.Controls.Add(_sessionTree);
             sessionPanel.Controls.Add(_sessionListLabel);
             _leftSplitContainer.Panel1.Controls.Add(sessionPanel);
@@ -224,7 +234,7 @@ namespace MuPuTTY
         private void LoadSessionList()
         {
             _sessionTree.Nodes.Clear();
-            var root = new TreeNode("PuTTY Sessions")
+            var root = new TreeNode("Sessions")
             {
                 NodeFont = new Font("Segoe UI Semibold", 9.5f, FontStyle.Bold)
             };
@@ -270,6 +280,19 @@ namespace MuPuTTY
                 tabName = sessionName + "(" + count + ")";
 
             OpenSession(sessionName, tabName);
+        }
+
+        private void OnSessionTreeMouseClick(object sender, TreeNodeMouseClickEventArgs e)
+        {
+            _sessionTree.SelectedNode = e.Node;
+            if (e.Button != MouseButtons.Right)
+                return;
+
+            if (e.Node.Parent == null || e.Node.ForeColor == Color.Gray)
+                return;
+
+            _sessionMenu.Tag = e.Node.Text;
+            _sessionMenu.Show(_sessionTree, e.Location);
         }
 
         private void OpenSession(string sessionName, string tabName)
@@ -474,6 +497,43 @@ namespace MuPuTTY
                         MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
             }
+        }
+
+        private void OnOpenFileBrowser(object sender, EventArgs e)
+        {
+            string sessionName = ResolveSessionNameForFileBrowser(sender);
+            if (string.IsNullOrEmpty(sessionName))
+            {
+                MessageBox.Show("Select a saved session first, or open a PuTTY tab and try again.",
+                    "MuPuTTY", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            var session = PuTTYSessionManager.GetSessionDetails(sessionName);
+            if (session == null || !string.Equals(session.Protocol, "ssh", StringComparison.OrdinalIgnoreCase))
+            {
+                MessageBox.Show("The remote file browser requires an SSH-based PuTTY session.",
+                    "MuPuTTY", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            using (var browser = new RemoteFileBrowserForm(sessionName))
+            {
+                browser.ShowDialog(this);
+            }
+        }
+
+        private string ResolveSessionNameForFileBrowser(object sender)
+        {
+            var menu = sender as ToolStripItem;
+            if (menu != null && _sessionMenu.Tag is string)
+                return _sessionMenu.Tag as string;
+
+            TreeNode selectedNode = _sessionTree.SelectedNode;
+            if (selectedNode != null && selectedNode.Parent != null && selectedNode.ForeColor != Color.Gray)
+                return selectedNode.Text;
+
+            return _activeTab != null ? _activeTab.SessionName : null;
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
